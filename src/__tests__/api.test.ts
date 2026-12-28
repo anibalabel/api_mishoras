@@ -462,4 +462,29 @@ describe('MiHoras Cloud API', () => {
     expect(res.status).toBe(400);
     expect(res.body.error).toBe('Datos de entrada inválidos');
   });
+
+  it('serves API routes under basePath for subpath hosting (e.g. Namecheap cPanel)', async () => {
+    const subpathApp = createApp({
+      services: {
+        authAdmin: auth,
+        db: db as unknown as Firestore,
+      },
+      corsOrigin: 'https://mihoras-cloud.web.app',
+      basePath: '/apimishoras',
+      disableRateLimit: true,
+    });
+
+    const rootInfo = await request(subpathApp).get('/apimishoras');
+    expect(rootInfo.status).toBe(200);
+    expect(rootInfo.body.status).toBe('ok');
+    expect(rootInfo.body.health).toBe('/apimishoras/api/health');
+
+    const subpathHealth = await request(subpathApp).get('/apimishoras/api/health');
+    expect(subpathHealth.status).toBe(200);
+    expect(subpathHealth.body.status).toBe('ok');
+
+    const strippedHealth = await request(subpathApp).get('/api/health');
+    expect(strippedHealth.status).toBe(200);
+    expect(strippedHealth.body.status).toBe('ok');
+  });
 });

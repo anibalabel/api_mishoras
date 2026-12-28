@@ -17,7 +17,16 @@ import { createAdminRouter } from './routes/admin.routes';
 export interface CreateAppOptions {
   services: FirebaseServices;
   corsOrigin?: string;
+  basePath?: string;
   disableRateLimit?: boolean;
+}
+
+function normalizeBasePath(raw?: string): string {
+  const trimmed = (raw ?? '').trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed === '/') {
+    return '';
+  }
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
 }
 
 function parseCorsOrigins(rawOrigin?: string): string[] {
@@ -28,9 +37,15 @@ function parseCorsOrigins(rawOrigin?: string): string[] {
     .filter(Boolean);
 }
 
-export function createApp({ services, corsOrigin, disableRateLimit = false }: CreateAppOptions) {
+export function createApp({
+  services,
+  corsOrigin,
+  basePath,
+  disableRateLimit = false,
+}: CreateAppOptions) {
   const app = express();
   const allowedOrigins = parseCorsOrigins(corsOrigin);
+  const normalizedBasePath = normalizeBasePath(basePath ?? process.env.BASE_PATH);
 
   app.set('trust proxy', 1);
   app.use(helmet());
@@ -63,24 +78,47 @@ export function createApp({ services, corsOrigin, disableRateLimit = false }: Cr
     message: { error: 'Límite de sincronización alcanzado. Espera unos minutos.' },
   });
 
+  const apiRouter = express.Router();
+
   if (!disableRateLimit) {
-    app.use('/api', globalLimiter);
+    apiRouter.use(globalLimiter);
   }
 
   const requireAuth = createRequireAuth(services.authAdmin);
 
-  app.use('/api/health', createHealthRouter(services.db));
-  app.use('/api/me', requireAuth, createMeRouter(services.db, services.authAdmin));
-  app.use('/api/export', requireAuth, createExportRouter(services.db));
-  app.use('/api/devices', requireAuth, createDevicesRouter(services.db));
-  app.use('/api/settings', requireAuth, createSettingsRouter(services.db));
-  app.use('/api/entries', requireAuth, createEntriesRouter(services.db));
-  app.use(
-    '/api/sync',
+  apiRouter.use('/health', createHealthRouter(services.db));
+  apiRouter.use('/me', requireAuth, createMeRouter(services.db, services.authAdmin));
+  apiRouter.use('/export', requireAuth, createExportRouter(services.db));
+  apiRouter.use('/devices', requireAuth, createDevicesRouter(services.db));
+  apiRouter.use('/settings', requireAuth, createSettingsRouter(services.db));
+  apiRouter.use('/entries', requireAuth, createEntriesRouter(services.db));
+  apiRouter.use(
+    '/sync',
     requireAuth,
     createSyncRouter(services.db, disableRateLimit ? undefined : syncPushLimiter)
   );
-  app.use('/api/admin', requireAuth, requireAdmin, createAdminRouter(services.db));
+  apiRouter.use('/admin', requireAuth, requireAdmin, createAdminRouter(services.db));
+
+  const infoPayload = {
+    service: 'MiHoras Cloud API',
+    status: 'ok',
+    health: `${normalizedBasePath}/api/health`,
+  };
+
+  app.get('/', (_req, res) => {
+    return res.json(infoPayload);
+  });
+
+  if (normalizedBasePath) {
+    app.get(normalizedBasePath, (_req, res) => {
+      return res.json(infoPayload);
+    });
+  }
+
+  app.use('/api', apiRouter);
+  if (normalizedBasePath) {
+    app.use(`${normalizedBasePath}/api`, apiRouter);
+  }
 
   app.use((_req, res) => {
     return res.status(404).json({ error: 'Ruta no encontrada' });
